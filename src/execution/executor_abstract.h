@@ -14,6 +14,9 @@
 #include "common/errors.h"
 #include "record/rm_defs.h"
 #include "system/sm_meta.h"
+#include "transaction/transaction.h"
+#include "transaction/txn_defs.h"
+#include "common/context.h"
 
 class Context;
 

@@ -23,7 +23,8 @@ private:
     std::vector<ColMeta> cols_;                // join后获得的记录的字段
 
     std::vector<Condition> fed_conds_;  // join条件
-    bool is_end_;
+    bool is_end_ = false;                          // 标记是否已经扫描完
+    std::unique_ptr<RmRecord> left_rec_ = nullptr; // 缓存当前左表的记录
 
 public:
     NestedLoopJoinExecutor(std::unique_ptr<AbstractExecutor> left,
@@ -43,11 +44,49 @@ public:
         fed_conds_ = std::move(conds);
     }
 
-    void begin_tuple() override { throw NotImplementedError("NestedLoopJoinExecutor::begin_tuple"); }
+    // 1. 返回列信息（解决 AbstractExecutor::cols 报错）
+    const std::vector<ColMeta>& cols() const override { return cols_; }
+    size_t tuple_len() const override { return len_; }
+    bool is_end() const override { return is_end_; } 
 
-    void next_tuple() override { throw NotImplementedError("NestedLoopJoinExecutor::next_tuple"); }
+    // 2. 初始化
+    void begin_tuple() override {
+        is_end_ = false;
+        left_->begin_tuple();
+        right_->begin_tuple();
+        if (left_->is_end() || right_->is_end()) {
+            is_end_ = true;
+            return;
+        }
+        left_rec_ = left_->next();
+    }
 
-    std::unique_ptr<RmRecord> next() override { throw NotImplementedError("NestedLoopJoinExecutor::next"); }
+    // 3. 推进游标
+    void next_tuple() override {
+        if (is_end_) return;
+        right_->next_tuple();
+        if (right_->is_end()) {
+            left_->next_tuple();
+            if (left_->is_end()) {
+                is_end_ = true;
+                return;
+            }
+            left_rec_ = left_->next();
+            right_->begin_tuple();
+        }
+    }
+
+    // 4. 返回拼接结果
+    std::unique_ptr<RmRecord> next() override {
+        if (is_end_ || right_->is_end()) return nullptr;
+        auto right_rec = right_->next();
+        if (!right_rec) return nullptr;
+        
+        auto result = std::make_unique<RmRecord>(len_);
+        memcpy(result->data, left_rec_->data, left_->tuple_len());
+        memcpy(result->data + left_->tuple_len(), right_rec->data, right_->tuple_len());
+        return result;
+    }
 
     Rid& rid() override { return abstract_rid_; }
 };

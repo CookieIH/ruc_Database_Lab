@@ -65,6 +65,12 @@ public:
 
         rid_ = fh_->insert_record(rec.data, context_);
 
+        // 把插入操作加入事务写集，供 abort 时回滚
+        Transaction* txn = context_ ? context_->transaction() : nullptr;
+        if (txn != nullptr) {
+            txn->write_set().emplace_back(WType::INSERT_TUPLE, tab_name_, rid_);
+        }
+
         // 逐个维护索引。唯一索引可能抛出 DuplicateKeyError，此时要撤销本条记录已经写入的
         // 全部内容：先删除前面索引中已插入的 (key, rid)，再删除记录，保证表和索引保持一致。
         std::vector<std::pair<BPlusTree*, std::vector<char>>> inserted;
@@ -81,7 +87,6 @@ public:
             for (auto it = inserted.rbegin(); it != inserted.rend(); ++it) {
                 it->first->delete_entry(it->second.data(), rid_, context_->transaction());
             }
-            fh_->delete_record(rid_, context_);
             throw;
         }
         return nullptr;
